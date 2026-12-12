@@ -286,10 +286,11 @@ class SparqlLanguageClient {
   }
 
   /**
-   * Register a SPARQL endpoint so completions can use its prefix map. Sent as
-   * a notification, per the `qlueLs/addBackend` handler.
+   * Register a SPARQL endpoint so completions can use its prefix map. Since
+   * qlue-ls 3.11 `qlueLs/addBackend` is a request: the server answers once the
+   * backend is registered, and ignores it when sent as a notification.
    */
-  addBackend(config: {
+  async addBackend(config: {
     name: string;
     url: string;
     prefixMap: Record<string, string>;
@@ -297,15 +298,21 @@ class SparqlLanguageClient {
   }) {
     if (!this.backends.has(config.name)) {
       this.backends.add(config.name);
-      this.notify("qlueLs/addBackend", {
-        name: config.name,
-        url: config.url,
-        prefixMap: config.prefixMap,
-        default: config.makeDefault ?? false,
-        // No completion templates: those would make qlue-ls fire SPARQL at the
-        // endpoint while the user types, which is not ours to spend.
-        queries: {},
-      });
+      try {
+        await this.request("qlueLs/addBackend", {
+          name: config.name,
+          url: config.url,
+          prefixMap: config.prefixMap,
+          default: config.makeDefault ?? false,
+          // No completion templates: those would make qlue-ls fire SPARQL at
+          // the endpoint while the user types, which is not ours to spend.
+          queries: {},
+        });
+      } catch (error) {
+        // Not registered, so a later call has to try again.
+        this.backends.delete(config.name);
+        throw error;
+      }
     }
 
     if (config.makeDefault) {
@@ -351,7 +358,7 @@ export const COMMON_PREFIXES: Record<string, string> = {
 export const configureBackend = async (name: string, url: string) => {
   try {
     const client = await getLanguageClient();
-    client.addBackend({
+    await client.addBackend({
       name,
       url,
       prefixMap: COMMON_PREFIXES,
